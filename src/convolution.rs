@@ -67,7 +67,7 @@ use std::{
 /// # Example
 ///
 /// ```
-/// use ac_library::ModInt1000000007 as Mint;
+/// use ac_library::ModInt998244353 as Mint;
 /// use proconio::{input, source::once::OnceSource};
 ///
 /// input! {
@@ -169,7 +169,7 @@ where
 /// # Example
 ///
 /// ```
-/// use ac_library::{Mod1000000007 as M, Modulus as _};
+/// use ac_library::{Mod998244353 as M, Modulus as _};
 /// use proconio::{input, source::once::OnceSource};
 ///
 /// const M: i32 = M::VALUE as _;
@@ -328,27 +328,66 @@ pub fn convolution_i64(a: &[i64], b: &[i64]) -> Vec<i64> {
         .collect()
 }
 
+// `butterfly`, `butterfly_inv` and `prepare` follow ACL v1.4+ (atcoder/ac-library#120):
+// a radix-4 NTT with a radix-2 step when the remaining depth is odd.
+
 #[allow(clippy::many_single_char_names)]
 fn butterfly<M: Modulus>(a: &mut [StaticModInt<M>]) {
     let n = a.len();
-    let h = internal_bit::ceil_pow2(n as u32);
+    let h = n.trailing_zeros();
+    debug_assert!(n.is_power_of_two());
 
     M::butterfly_cache().with(|cache| {
         let mut cache = cache.borrow_mut();
-        let ButterflyCache { sum_e, .. } = cache.get_or_insert_with(prepare);
-        for ph in 1..=h {
-            let w = 1 << (ph - 1);
-            let p = 1 << (h - ph);
-            let mut now = StaticModInt::<M>::new(1);
-            for s in 0..w {
-                let offset = s << (h - ph + 1);
-                for i in 0..p {
-                    let l = a[i + offset];
-                    let r = a[i + offset + p] * now;
-                    a[i + offset] = l + r;
-                    a[i + offset + p] = l - r;
+        let info = cache.get_or_insert_with(prepare);
+        let modulus = M::VALUE as u64;
+
+        let mut len = 0; // a[i, i+(n>>len), i+2*(n>>len), ..] is transformed
+        while len < h {
+            if h - len == 1 {
+                let p = 1 << (h - len - 1);
+                let mut rot = StaticModInt::<M>::raw(1);
+                for s in 0..1usize << len {
+                    let offset = s << (h - len);
+                    for i in 0..p {
+                        let l = a[i + offset];
+                        let r = a[i + offset + p] * rot;
+                        a[i + offset] = l + r;
+                        a[i + offset + p] = l - r;
+                    }
+                    if s + 1 != 1 << len {
+                        rot *= info.rate2[(!s).trailing_zeros() as usize];
+                    }
                 }
-                now *= sum_e[(!s).trailing_zeros() as usize];
+                len += 1;
+            } else {
+                // 4-base
+                let p = 1 << (h - len - 2);
+                let mut rot = StaticModInt::<M>::raw(1);
+                let imag = info.root[2];
+                let mod2 = modulus * modulus;
+                for s in 0..1usize << len {
+                    let rot2 = rot * rot;
+                    let rot3 = rot2 * rot;
+                    let offset = s << (h - len);
+                    for i in 0..p {
+                        let a0 = a[i + offset].val() as u64;
+                        let a1 = a[i + offset + p].val() as u64 * rot.val() as u64;
+                        let a2 = a[i + offset + 2 * p].val() as u64 * rot2.val() as u64;
+                        let a3 = a[i + offset + 3 * p].val() as u64 * rot3.val() as u64;
+                        let a1na3imag =
+                            StaticModInt::<M>::new(a1 + mod2 - a3).val() as u64 * imag.val() as u64;
+                        let na2 = mod2 - a2;
+                        a[i + offset] = StaticModInt::new(a0 + a2 + a1 + a3);
+                        a[i + offset + p] = StaticModInt::new(a0 + a2 + (2 * mod2 - (a1 + a3)));
+                        a[i + offset + 2 * p] = StaticModInt::new(a0 + na2 + a1na3imag);
+                        a[i + offset + 3 * p] = StaticModInt::new(a0 + na2 + (mod2 - a1na3imag));
+                    }
+                    if s + 1 != 1 << len {
+                        rot *= info.rate3[(!s).trailing_zeros() as usize];
+                    }
+                }
+                len += 2;
             }
         }
     });
@@ -357,24 +396,68 @@ fn butterfly<M: Modulus>(a: &mut [StaticModInt<M>]) {
 #[allow(clippy::many_single_char_names)]
 fn butterfly_inv<M: Modulus>(a: &mut [StaticModInt<M>]) {
     let n = a.len();
-    let h = internal_bit::ceil_pow2(n as u32);
+    let h = n.trailing_zeros();
+    debug_assert!(n.is_power_of_two());
 
     M::butterfly_cache().with(|cache| {
         let mut cache = cache.borrow_mut();
-        let ButterflyCache { sum_ie, .. } = cache.get_or_insert_with(prepare);
-        for ph in (1..=h).rev() {
-            let w = 1 << (ph - 1);
-            let p = 1 << (h - ph);
-            let mut inow = StaticModInt::<M>::new(1);
-            for s in 0..w {
-                let offset = s << (h - ph + 1);
-                for i in 0..p {
-                    let l = a[i + offset];
-                    let r = a[i + offset + p];
-                    a[i + offset] = l + r;
-                    a[i + offset + p] = StaticModInt::new(M::VALUE + l.val() - r.val()) * inow;
+        let info = cache.get_or_insert_with(prepare);
+        let modulus = M::VALUE as u64;
+
+        let mut len = h; // a[i, i+(n>>len), i+2*(n>>len), ..] is transformed
+        while len > 0 {
+            if len == 1 {
+                let p = 1 << (h - len);
+                let mut irot = StaticModInt::<M>::raw(1);
+                for s in 0..1usize << (len - 1) {
+                    let offset = s << (h - len + 1);
+                    for i in 0..p {
+                        let l = a[i + offset];
+                        let r = a[i + offset + p];
+                        a[i + offset] = l + r;
+                        a[i + offset + p] = StaticModInt::new(
+                            l.val().wrapping_sub(r.val()).wrapping_add(M::VALUE) as u64
+                                * irot.val() as u64,
+                        );
+                    }
+                    if s + 1 != 1 << (len - 1) {
+                        irot *= info.irate2[(!s).trailing_zeros() as usize];
+                    }
                 }
-                inow *= sum_ie[(!s).trailing_zeros() as usize];
+                len -= 1;
+            } else {
+                // 4-base
+                let p = 1 << (h - len);
+                let mut irot = StaticModInt::<M>::raw(1);
+                let iimag = info.iroot[2];
+                for s in 0..1usize << (len - 2) {
+                    let irot2 = irot * irot;
+                    let irot3 = irot2 * irot;
+                    let offset = s << (h - len + 2);
+                    for i in 0..p {
+                        let a0 = a[i + offset].val() as u64;
+                        let a1 = a[i + offset + p].val() as u64;
+                        let a2 = a[i + offset + 2 * p].val() as u64;
+                        let a3 = a[i + offset + 3 * p].val() as u64;
+                        let a2na3iimag =
+                            StaticModInt::<M>::new((modulus + a2 - a3) * iimag.val() as u64).val()
+                                as u64;
+                        a[i + offset] = StaticModInt::new(a0 + a1 + a2 + a3);
+                        a[i + offset + p] = StaticModInt::new(
+                            (a0 + (modulus - a1) + a2na3iimag) * irot.val() as u64,
+                        );
+                        a[i + offset + 2 * p] = StaticModInt::new(
+                            (a0 + a1 + (modulus - a2) + (modulus - a3)) * irot2.val() as u64,
+                        );
+                        a[i + offset + 3 * p] = StaticModInt::new(
+                            (a0 + (modulus - a1) + (modulus - a2na3iimag)) * irot3.val() as u64,
+                        );
+                    }
+                    if s + 1 != 1 << (len - 2) {
+                        irot *= info.irate3[(!s).trailing_zeros() as usize];
+                    }
+                }
+                len -= 2;
             }
         }
     });
@@ -382,32 +465,40 @@ fn butterfly_inv<M: Modulus>(a: &mut [StaticModInt<M>]) {
 
 fn prepare<M: Modulus>() -> ButterflyCache<M> {
     let g = StaticModInt::<M>::raw(internal_math::primitive_root(M::VALUE as i32) as u32);
-    let mut es = [StaticModInt::<M>::raw(0); 30]; // es[i]^(2^(2+i)) == 1
-    let mut ies = [StaticModInt::<M>::raw(0); 30];
-    let cnt2 = (M::VALUE - 1).trailing_zeros() as usize;
-    let mut e = g.pow(((M::VALUE - 1) >> cnt2).into());
-    let mut ie = e.inv();
-    for i in (2..=cnt2).rev() {
-        es[i - 2] = e;
-        ies[i - 2] = ie;
-        e *= e;
-        ie *= ie;
+    let rank2 = (M::VALUE - 1).trailing_zeros() as usize;
+
+    let mut root = vec![StaticModInt::<M>::raw(0); rank2 + 1];
+    let mut iroot = vec![StaticModInt::<M>::raw(0); rank2 + 1];
+    root[rank2] = g.pow(((M::VALUE - 1) >> rank2).into());
+    iroot[rank2] = root[rank2].inv();
+    for i in (0..rank2).rev() {
+        root[i] = root[i + 1] * root[i + 1];
+        iroot[i] = iroot[i + 1] * iroot[i + 1];
     }
-    let sum_e = es
-        .iter()
-        .scan(StaticModInt::new(1), |acc, e| {
-            *acc *= e;
-            Some(*acc)
-        })
-        .collect();
-    let sum_ie = ies
-        .iter()
-        .scan(StaticModInt::new(1), |acc, ie| {
-            *acc *= ie;
-            Some(*acc)
-        })
-        .collect();
-    ButterflyCache { sum_e, sum_ie }
+
+    let rates = |k: usize| {
+        let mut rate = Vec::with_capacity((rank2 + 1).saturating_sub(k));
+        let mut irate = Vec::with_capacity((rank2 + 1).saturating_sub(k));
+        let (mut prod, mut iprod) = (StaticModInt::<M>::raw(1), StaticModInt::<M>::raw(1));
+        for i in 0..(rank2 + 1).saturating_sub(k) {
+            rate.push(root[i + k] * prod);
+            irate.push(iroot[i + k] * iprod);
+            prod *= iroot[i + k];
+            iprod *= root[i + k];
+        }
+        (rate, irate)
+    };
+    let (rate2, irate2) = rates(2);
+    let (rate3, irate3) = rates(3);
+
+    ButterflyCache {
+        root,
+        iroot,
+        rate2,
+        irate2,
+        rate3,
+        irate3,
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +509,7 @@ mod tests {
     };
     use rand::{rngs::ThreadRng, Rng as _};
     use std::{
+        cmp,
         convert::{TryFrom, TryInto as _},
         fmt,
     };
@@ -603,6 +695,40 @@ mod tests {
         let mut gen_values = |n| gen_values::<M>(&mut rng, n);
         let (a, b) = (gen_values(1024), gen_values(1025));
         assert_eq!(conv_naive(&a, &b), super::convolution(&a, &b));
+    }
+
+    // The radix-4 butterfly (ACL v1.4+) takes a radix-2 step when the depth is odd;
+    // cover every depth from 2^7 up to 2^13 (or what the modulus allows).
+    #[test]
+    fn conv_every_depth_matches_naive() {
+        fn check<M: Modulus>(rng: &mut ThreadRng) {
+            let rank2 = (M::VALUE - 1).trailing_zeros();
+            for h in 7..=cmp::min(13, rank2) {
+                let z = 1usize << h;
+                // n + m - 1 == z, and n + m - 1 == z / 2 + 1 (rounds up to z)
+                for &(n, m) in &[(z / 2, z / 2 + 1), (z / 4 + 1, z / 4 + 1), (61, z - 60)] {
+                    let a = gen_values::<M>(rng, n);
+                    let b = gen_values::<M>(rng, m);
+                    assert_eq!(
+                        conv_naive(&a, &b),
+                        super::convolution(&a, &b),
+                        "M={} n={n} m={m}",
+                        M::VALUE
+                    );
+                }
+            }
+        }
+        const M1: u32 = 754_974_721;
+        const M2: u32 = 167_772_161;
+        const M3: u32 = 469_762_049;
+        const M4: u32 = 18433;
+        modulus!(M1, M2, M3, M4);
+        let mut rng = rand::thread_rng();
+        check::<Mod998244353>(&mut rng);
+        check::<M1>(&mut rng);
+        check::<M2>(&mut rng);
+        check::<M3>(&mut rng);
+        check::<M4>(&mut rng);
     }
 
     // ACL v1.5+ asserts that the result fits the NTT length of the modulus

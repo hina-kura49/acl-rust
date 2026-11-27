@@ -76,7 +76,8 @@ pub(crate) fn mul_mod(a: u32, b: u32, m: u32, im: u64) -> u32 {
     // Same as ACL v1.5.1 (atcoder/ac-library#163): compare in 64 bits so that the
     // borrow is detected correctly for 2^31 < m < 2^32 as well.
     let y = x.wrapping_mul(m as u64);
-    (z.wrapping_sub(y).wrapping_add(if z < y { m as u64 } else { 0 })) as u32
+    (z.wrapping_sub(y)
+        .wrapping_add(if z < y { m as u64 } else { 0 })) as u32
 }
 
 /// # Parameters
@@ -330,7 +331,10 @@ mod tests {
             }
             for &a in &v {
                 let a2 = a as u64;
-                assert_eq!(((a2 * a2) % m as u64 * a2) % m as u64, bt.mul(a, bt.mul(a, a)) as u64);
+                assert_eq!(
+                    ((a2 * a2) % m as u64 * a2) % m as u64,
+                    bt.mul(a, bt.mul(a, a)) as u64
+                );
                 for &b in &v {
                     let b2 = b as u64;
                     assert_eq!((a2 * b2) % m as u64, bt.mul(a, b) as u64);

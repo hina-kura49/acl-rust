@@ -283,8 +283,14 @@ impl Modulus for Mod998244353 {
 
 /// Cache for butterfly operations.
 pub struct ButterflyCache<M> {
-    pub(crate) sum_e: Vec<StaticModInt<M>>,
-    pub(crate) sum_ie: Vec<StaticModInt<M>>,
+    /// `root[i]^(2^i) == 1`
+    pub(crate) root: Vec<StaticModInt<M>>,
+    /// `root[i] * iroot[i] == 1`
+    pub(crate) iroot: Vec<StaticModInt<M>>,
+    pub(crate) rate2: Vec<StaticModInt<M>>,
+    pub(crate) irate2: Vec<StaticModInt<M>>,
+    pub(crate) rate3: Vec<StaticModInt<M>>,
+    pub(crate) irate3: Vec<StaticModInt<M>>,
 }
 
 /// Represents $\mathbb{Z}/m\mathbb{Z}$ where $m$ is a dynamic value.
