@@ -27,9 +27,6 @@ pub(crate) struct Barrett {
 impl Barrett {
     /// # Arguments
     /// * `m` `1 <= m`
-    ///   (Note: `m <= 2^31` should also hold, which is undocumented in the original library.
-    ///   See the [pull reqeust commment](https://github.com/rust-lang-ja/ac-library-rs/pull/3#discussion_r484661007)
-    ///   for more details.)
     pub(crate) fn new(m: u32) -> Barrett {
         Barrett {
             _m: m,
@@ -59,7 +56,7 @@ impl Barrett {
 ///
 /// * `a` `0 <= a < m`
 /// * `b` `0 <= b < m`
-/// * `m` `1 <= m <= 2^31`
+/// * `m` `1 <= m`
 /// * `im` = ceil(2^64 / `m`)
 #[allow(clippy::many_single_char_names)]
 pub(crate) fn mul_mod(a: u32, b: u32, m: u32, im: u64) -> u32 {
@@ -76,11 +73,10 @@ pub(crate) fn mul_mod(a: u32, b: u32, m: u32, im: u64) -> u32 {
     let mut z = a as u64;
     z *= b as u64;
     let x = (((z as u128) * (im as u128)) >> 64) as u64;
-    let mut v = z.wrapping_sub(x.wrapping_mul(m as u64)) as u32;
-    if m <= v {
-        v = v.wrapping_add(m);
-    }
-    v
+    // Same as ACL v1.5.1 (atcoder/ac-library#163): compare in 64 bits so that the
+    // borrow is detected correctly for 2^31 < m < 2^32 as well.
+    let y = x.wrapping_mul(m as u64);
+    (z.wrapping_sub(y).wrapping_add(if z < y { m as u64 } else { 0 })) as u32
 }
 
 /// # Parameters
@@ -320,6 +316,39 @@ mod tests {
         let b = Barrett::new(2147483647);
         assert_eq!(b.umod(), 2147483647);
         assert_eq!(b.mul(1073741824, 2147483645), 2147483646);
+    }
+
+    fn check_barrett_border(mod_upper: u32) {
+        for m in (mod_upper - 20..=mod_upper).rev() {
+            let bt = Barrett::new(m);
+            let mut v = Vec::new();
+            for i in 0..10 {
+                v.push(i);
+                v.push(m - i);
+                v.push(m / 2 + i);
+                v.push(m / 2 - i);
+            }
+            for &a in &v {
+                let a2 = a as u64;
+                assert_eq!(((a2 * a2) % m as u64 * a2) % m as u64, bt.mul(a, bt.mul(a, a)) as u64);
+                for &b in &v {
+                    let b2 = b as u64;
+                    assert_eq!((a2 * b2) % m as u64, bt.mul(a, b) as u64);
+                }
+            }
+        }
+    }
+
+    // Ported from ACL's `InternalMathTest.BarrettIntBorder`.
+    #[test]
+    fn test_barrett_int_border() {
+        check_barrett_border(i32::MAX as u32);
+    }
+
+    // Ported from ACL's `InternalMathTest.BarrettUintBorder` (ACL v1.5.1, atcoder/ac-library#163).
+    #[test]
+    fn test_barrett_uint_border() {
+        check_barrett_border(u32::MAX);
     }
 
     #[test]
