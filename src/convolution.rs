@@ -56,6 +56,10 @@ use std::{
 ///
 /// where $m$ is `M::VALUE`.
 ///
+/// # Panics
+///
+/// Panics if `a` and `b` are non-empty and $|a| + |b| - 1$ exceeds the largest $2^c$ dividing $m - 1$.
+///
 /// # Complexity
 ///
 /// - $O(n \log n + \log m)$ where $n = |a| + |b|$.
@@ -99,6 +103,15 @@ where
         return vec![];
     }
     let (n, m) = (a.len(), b.len());
+    // Same check as ACL v1.5+ (atcoder/ac-library#142, #159). Without it, a too long
+    // result silently comes out wrong.
+    let z = 1u64 << internal_bit::ceil_pow2((n + m - 1) as _);
+    assert!(
+        (M::VALUE as u64 - 1) % z == 0,
+        "convolution: |a| + |b| - 1 = {} is too long for the modulus {}",
+        n + m - 1,
+        M::VALUE,
+    );
 
     if cmp::min(n, m) <= 60 {
         let (n, m, a, b) = if n < m { (m, n, b, a) } else { (n, m, a, b) };
@@ -150,7 +163,8 @@ where
 ///
 /// # Panics
 ///
-/// Panics if any element of the result ($\in [0,$ `M::VALUE`$)$) is outside of the range of `T`.
+/// Panics if any element of the result ($\in [0,$ `M::VALUE`$)$) is outside of the range of `T`,
+/// or if `a` and `b` are non-empty and $|a| + |b| - 1$ exceeds the largest $2^c$ dividing $m - 1$.
 ///
 /// # Example
 ///
@@ -213,6 +227,10 @@ where
 /// - $|a| + |b| - 1 \leq 2^{24}$
 /// - All elements of the result are inside of the range of `i64`
 ///
+/// # Panics
+///
+/// Panics if `a` and `b` are non-empty and $|a| + |b| - 1 > 2^{24}$.
+///
 /// # Complexity
 ///
 /// - $O(n \log n)$ where $n = |a| + |b|$.
@@ -255,6 +273,14 @@ pub fn convolution_i64(a: &[i64], b: &[i64]) -> Vec<i64> {
     if a.is_empty() || b.is_empty() {
         return vec![];
     }
+    // Same check as ACL v1.5+ (atcoder/ac-library#142, #159).
+    const MAX_AB_BIT: u32 = 24;
+    assert!(
+        a.len() + b.len() - 1 <= 1 << MAX_AB_BIT,
+        "convolution_i64: |a| + |b| - 1 = {} exceeds 2^{}",
+        a.len() + b.len() - 1,
+        MAX_AB_BIT,
+    );
 
     let (_, i1) = internal_math::inv_gcd(M2M3 as _, M1 as _);
     let (_, i2) = internal_math::inv_gcd(M1M3 as _, M2 as _);
@@ -577,6 +603,47 @@ mod tests {
         let mut gen_values = |n| gen_values::<M>(&mut rng, n);
         let (a, b) = (gen_values(1024), gen_values(1025));
         assert_eq!(conv_naive(&a, &b), super::convolution(&a, &b));
+    }
+
+    // ACL v1.5+ asserts that the result fits the NTT length of the modulus
+    // (atcoder/ac-library#142, #159).
+    #[test]
+    fn conv_max_length_ok() {
+        // 998244353 - 1 = 119 * 2^23, so |a| + |b| - 1 = 2^23 is the limit.
+        let a = vec![StaticModInt::<Mod998244353>::new(1); 1 << 22];
+        let b = vec![StaticModInt::<Mod998244353>::new(1); (1 << 22) + 1];
+        let c = super::convolution(&a, &b);
+        assert_eq!(c.len(), 1 << 23);
+        assert_eq!(c[0].val(), 1);
+        assert_eq!(c[1 << 22].val(), 1 << 22);
+    }
+
+    #[test]
+    #[should_panic(expected = "too long for the modulus")]
+    fn conv_too_long_panics() {
+        let a = vec![StaticModInt::<Mod998244353>::new(1); (1 << 22) + 1];
+        let b = vec![StaticModInt::<Mod998244353>::new(1); (1 << 22) + 1];
+        let _ = super::convolution(&a, &b);
+    }
+
+    #[test]
+    #[should_panic(expected = "too long for the modulus")]
+    fn conv_short_input_checks_modulus_too() {
+        // Like ACL, the check also applies to the naive path used for short inputs.
+        // 641 - 1 = 5 * 2^7, so the limit is 128.
+        const M: u32 = 641;
+        modulus!(M);
+        let a = vec![StaticModInt::<M>::new(1); 129];
+        let b = vec![StaticModInt::<M>::new(1); 1];
+        let _ = super::convolution(&a, &b);
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds 2^24")]
+    fn conv_i64_too_long_panics() {
+        let a = vec![0i64; (1 << 23) + 1];
+        let b = vec![0i64; (1 << 23) + 1];
+        let _ = super::convolution_i64(&a, &b);
     }
 
     #[allow(clippy::many_single_char_names)]
